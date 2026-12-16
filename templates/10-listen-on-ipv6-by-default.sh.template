@@ -1,5 +1,15 @@
 #!/bin/sh
 # vim:sw=4:ts=4:et
+#
+# IPv6 is disabled by default in this image: the server snippet declares no
+# IPv6 listen socket. This script is installed over the stock nginx image
+# entrypoint script, which would enable an IPv6 listen socket, so explicit
+# user configuration is left untouched.
+#
+# The script only normalizes the listen section: listen sockets that do not
+# set any options get deferred accept.
+#
+# NGINX_ENTRYPOINT_QUIET_LOGS - when set, suppresses informational messages.
 
 set -e
 
@@ -9,14 +19,8 @@ entrypoint_log() {
     fi
 }
 
-ME=$(basename $0)
+ME=$(basename "$0")
 DEFAULT_CONF_FILE="etc/nginx/snippets/server.conf"
-
-# check if we have ipv6 available
-if [ ! -f "/proc/net/if_inet6" ]; then
-    entrypoint_log "$ME: info: ipv6 not available"
-    exit 0
-fi
 
 if [ ! -f "/$DEFAULT_CONF_FILE" ]; then
     entrypoint_log "$ME: info: /$DEFAULT_CONF_FILE is not a file or does not exist"
@@ -24,14 +28,12 @@ if [ ! -f "/$DEFAULT_CONF_FILE" ]; then
 fi
 
 # check if the file can be modified, e.g. not on a r/o filesystem
-touch /$DEFAULT_CONF_FILE 2>/dev/null || { entrypoint_log "$ME: info: can not modify /$DEFAULT_CONF_FILE (read-only file system?)"; exit 0; }
+touch "/$DEFAULT_CONF_FILE" 2>/dev/null || { entrypoint_log "$ME: info: can not modify /$DEFAULT_CONF_FILE (read-only file system?)"; exit 0; }
 
-# check if the file is already modified, e.g. on a container restart
-grep -q "listen  \[::]\:<NGINX_PORT>;" /$DEFAULT_CONF_FILE && { entrypoint_log "$ME: info: IPv6 listen already enabled"; exit 0; }
-
-# enable ipv6 on default.conf listen sockets
-sed -i -E 's,listen       <NGINX_PORT>;,listen       <NGINX_PORT>;\n    listen  [::]:<NGINX_PORT>;,' /$DEFAULT_CONF_FILE
-
-entrypoint_log "$ME: info: Enabled listen on IPv6 in /$DEFAULT_CONF_FILE"
+# Use deferred accept on listen sockets that do not set any options yet.
+if grep -qE '^[[:space:]]*listen[[:space:]]+[^;[:space:]]+[[:space:]]*;' "/$DEFAULT_CONF_FILE"; then
+    sed -i -E 's,^([[:space:]]*listen[[:space:]]+[^;[:space:]]+)[[:space:]]*;,\1 deferred;,' "/$DEFAULT_CONF_FILE"
+    entrypoint_log "$ME: info: Enabled deferred accept in /$DEFAULT_CONF_FILE"
+fi
 
 exit 0

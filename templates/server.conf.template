@@ -1,6 +1,6 @@
 server {
+  # IPv6 is disabled by default, see 02-custom_listen-on-ipv6-by-default.sh.
   listen                  <NGINX_PORT> deferred; # default 80
-  listen                  [::]:<NGINX_PORT> deferred; # default 80
 
   client_body_buffer_size <NGINX_CLIENT_BODY_BUFFER_SIZE>; # default 8k
   client_max_body_size <NGINX_CLIENT_MAX_BODY_SIZE>; # default 5M

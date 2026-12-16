@@ -71,7 +71,7 @@ jobs:
       # Cache dependencies
       # https://github.com/actions/cache
       - name: Cache Docker layers
-        uses: actions/cache@v3.0.5
+        uses: actions/cache@v6
         with:
           path: /tmp/.buildx-cache
           key: ${{ runner.os }}-multi-buildx-${{ github.sha }}
@@ -87,6 +87,8 @@ jobs:
           context: .
           # platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: ${{ github.event_name != 'pull_request' }}
+          # Load the image locally on PRs so it can be smoke tested below.
+          load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=local,src=/tmp/.buildx-cache
@@ -94,6 +96,26 @@ jobs:
           # More: https://github.com/moby/buildkit#--export-cache-options
           # And: https://github.com/docker/buildx#--cache-tonametypetypekeyvalue
           cache-to: type=local,mode=max,dest=/tmp/.buildx-cache-new
+
+      # Verify that the image starts with IPv4-only default listeners. Starting
+      # the container runs the /docker-entrypoint.d scripts, which render the
+      # configuration, and nginx must come up with it.
+      - name: Verify image starts with default listeners
+        if: github.event_name == 'pull_request'
+        run: |
+          set -eu
+          image="$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -n 1)"
+          cid="$(docker run -d -e APP_HOST=127.0.0.1 "$image")"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 10); do
+            docker exec "$cid" test -f /etc/nginx/snippets/server.conf && break
+            sleep 1
+          done
+          [ "$(docker inspect -f '{{.State.Running}}' "$cid")" = "true" ]
+          docker exec "$cid" nginx -t
+          ! docker exec "$cid" grep -qE '^[[:space:]]*listen[[:space:]]+\[::\]' /etc/nginx/snippets/server.conf
+          docker exec "$cid" grep -qE '^[[:space:]]*listen[[:space:]]+80 deferred;' /etc/nginx/snippets/server.conf
+          docker exec "$cid" grep -qE '^[[:space:]]*listen[[:space:]]+81 deferred;' /etc/nginx/snippets/server.conf
 
       # Temp fix / Disabled on self-hosted runner
       # https://github.com/docker/build-push-action/issues/252

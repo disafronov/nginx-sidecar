@@ -97,24 +97,25 @@ jobs:
           # And: https://github.com/docker/buildx#--cache-tonametypetypekeyvalue
           cache-to: type=local,mode=max,dest=/tmp/.buildx-cache-new
 
-      # Verify that the image starts with IPv4-only default listeners. The nginx
-      # entrypoint runs the /docker-entrypoint.d scripts first, so this also
-      # validates the generated configuration.
+      # Verify that the image starts with IPv4-only default listeners. Starting
+      # the container runs the /docker-entrypoint.d scripts, which render the
+      # configuration, and nginx must come up with it.
       - name: Verify image starts with default listeners
         if: github.event_name == 'pull_request'
         run: |
           set -eu
           image="$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -n 1)"
-          docker run --rm -e APP_HOST=127.0.0.1 "$image" sh -c '
-            set -eu
-            conf=/etc/nginx/snippets/server.conf
-            nginx -t
-            ! grep -qE "^[[:space:]]*listen[[:space:]]+\[::\]" "$conf"
-            grep -qE "^[[:space:]]*listen[[:space:]]+80 deferred;" "$conf"
-            grep -qE "^[[:space:]]*listen[[:space:]]+81 deferred;" "$conf"
-            nginx
-            nginx -s quit || true
-          '
+          cid="$(docker run -d -e APP_HOST=127.0.0.1 "$image")"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 10); do
+            docker exec "$cid" test -f /etc/nginx/snippets/server.conf && break
+            sleep 1
+          done
+          [ "$(docker inspect -f '{{.State.Running}}' "$cid")" = "true" ]
+          docker exec "$cid" nginx -t
+          ! docker exec "$cid" grep -qE '^[[:space:]]*listen[[:space:]]+\[::\]' /etc/nginx/snippets/server.conf
+          docker exec "$cid" grep -qE '^[[:space:]]*listen[[:space:]]+80 deferred;' /etc/nginx/snippets/server.conf
+          docker exec "$cid" grep -qE '^[[:space:]]*listen[[:space:]]+81 deferred;' /etc/nginx/snippets/server.conf
 
       # Temp fix / Disabled on self-hosted runner
       # https://github.com/docker/build-push-action/issues/252
